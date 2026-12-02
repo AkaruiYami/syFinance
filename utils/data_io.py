@@ -171,6 +171,8 @@ def _upsert_record(model_cls, kwargs, raw_id, new_subcategory=None):
             f"VALUES ({placeholders}) ON CONFLICT(id) DO UPDATE SET {updates}",
             list(data.values()),
         )
+    from utils.sync import touch
+    touch(kwargs["user"])
     return "updated" if existing is not None else "imported"
 
 
@@ -187,6 +189,9 @@ def reset_user_data(user_id, model_cls=None):
                 f"DELETE FROM {model.table_name} WHERE user_id = ?", (user_id,)
             )
             deleted += cursor.rowcount
+    if deleted:
+        from utils.sync import touch
+        touch(user_id)
     return deleted
 
 

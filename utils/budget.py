@@ -138,6 +138,8 @@ def save_settings(user_id, start_day, savings_percent, today=None):
                 updated.savings_percent,
             ),
         )
+    from utils.sync import touch
+    touch(user_id)
     return effective
 
 
@@ -149,6 +151,8 @@ def cancel_pending(user_id, today=None):
             "DELETE FROM budgetpolicy WHERE user_id = ? AND effective_date > ?",
             (user_id, today.isoformat()),
         )
+    from utils.sync import touch
+    touch(user_id)
 
 
 def records_in(records, period, cutoff=None):

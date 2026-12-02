@@ -238,20 +238,17 @@ def summary_section():
         )
 
         st.write("### Summary Table")
+        period_order = {label: index for index, label in enumerate(full_periods)}
         if table_mode == "Show Aggregate":
-            agg = (
-                df_filtered.groupby("period")["amount"]
-                .sum()
-                .reset_index()
-                .sort_values("period")
-            )
-            agg["amount"] = agg["amount"].map(config.fmt)
-            st.dataframe(agg)
-
-        else:  # Show Individually
+            summary_table = df_filtered.groupby("period", as_index=False)["amount"].sum()
+        else:
             summary_table = summary.copy()
-            summary_table["amount"] = summary_table["amount"].map(config.fmt)
-            st.dataframe(summary_table)
+
+        summary_table = summary_table.sort_values(
+            "period", key=lambda labels: labels.map(period_order), kind="stable"
+        ).reset_index(drop=True)
+        summary_table["amount"] = summary_table["amount"].map(config.fmt)
+        st.dataframe(summary_table)
 
     else:
         st.info("No transactions yet to summarize.")

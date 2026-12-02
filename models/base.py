@@ -137,6 +137,7 @@ class BaseModel(ABC):
             cursor = conn.cursor()
             cursor.execute(f"DELETE FROM {self.table_name} WHERE id = ?", (self.id,))
             conn.commit()
+            self._notify_sync()
             self.id = None  # Mark as deleted
             delattr(self, "_marked_for_deletion")  # Clean up flag
         else:
@@ -179,6 +180,27 @@ class BaseModel(ABC):
                 self.id = cursor.lastrowid
 
             conn.commit()
+            self._notify_sync()
+
+    def _notify_sync(self):
+        """Mark changed financial records and try a session-unlocked sync."""
+        if self.table_name not in {"income", "transactions", "wishlist", "budgetpolicy"}:
+            return
+        from utils.sync import auto_sync, changed
+
+        user_id = getattr(self, "_user_id", None)
+        if user_id is None:
+            user_id = getattr(self, "user_id", None)
+        if user_id is None:
+            return
+        changed(user_id)
+        try:
+            import streamlit as st
+
+            if st.session_state.get("user_id") == user_id:
+                auto_sync(user_id, st.session_state.get("sync_passphrase"))
+        except (RuntimeError, AttributeError):
+            pass
 
     @classmethod
     def from_row(cls: Type[T], row: sqlite3.Row) -> T:

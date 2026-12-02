@@ -39,6 +39,7 @@ target_page = st.Page("./pages/p_target.py", title="Target", icon=":material/tar
 budget_settings_page = st.Page(
     "./pages/p_budget_settings.py", title="Budget Settings", icon=":material/settings:"
 )
+sync_settings_page = st.Page("./pages/p_sync_settings.py", title="Data Sync", icon=":material/cloud_sync:")
 admin_page = st.Page("./admin/pages/p_home.py", title="Admin")
 admin_data_page = st.Page("./admin/pages/p_data.py", title="Data Management")
 admin_categories_page = st.Page("./admin/pages/p_categories.py", title="Categories")
@@ -139,7 +140,7 @@ pg_dict = {
     "": [dashboard_page, income_page, transaction_page],
     "Tools": [advisor_page, target_page],
     "User": [login_page],
-    "Settings": [budget_settings_page],
+    "Settings": [budget_settings_page, sync_settings_page],
 }
 
 # First-run: show signup if no users exist (blocks until complete)
@@ -160,6 +161,7 @@ if st.session_state.get("logged_in"):
     with st.sidebar:
         if st.button("🚪 Logout"):
             st.session_state.logged_in = False
+            st.session_state.pop("sync_passphrase", None)
             st.success("Logged out successfully.")
             st.switch_page("pages/p_login.py")
 
