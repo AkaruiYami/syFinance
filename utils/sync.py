@@ -174,7 +174,9 @@ def sync(user_id, passphrase, choice=None):
         return "remote_found"
     if choice is None and remote_hash != baseline and local_hash != baseline:
         return "conflict"
-    if choice == "restore" or (choice is None and remote_hash != baseline):
+    if choice is None and remote is not None and local_hash == remote_hash == baseline:
+        final_hash = local_hash
+    elif choice == "restore" or (choice is None and remote_hash != baseline):
         if remote is None:
             raise ValueError("No remote snapshot to restore")
         if remote.get("version") != 1:

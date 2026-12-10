@@ -69,6 +69,24 @@ class DataImportTests(unittest.TestCase):
         )
         self.assertEqual((result["imported"], result["skipped"]), (1, 2))
 
+    def test_utf8_bom_csv_accepts_required_first_header(self):
+        result = import_csv(
+            Income,
+            io.BytesIO("date,amount,description\n2026-01-01,50,Example".encode("utf-8-sig")),
+            1,
+        )
+        self.assertEqual((result["imported"], result["skipped"]), (1, 0), result)
+
+    def test_csv_rejects_nonfinite_amounts_without_losing_valid_rows(self):
+        result = self.load(
+            "1,2026-01-01,Food,Infinity,Invalid\n"
+            "2,2026-01-01,Food,-Infinity,Invalid\n"
+            "3,2026-01-01,Food,NaN,Invalid\n"
+            "4,2026-01-01,Food,20,Valid"
+        )
+        self.assertEqual((result["imported"], result["skipped"]), (1, 3))
+        self.assertTrue(all("finite" in error for error in result["errors"]), result)
+
     def test_csv_dates_use_day_month_year_and_preserve_iso(self):
         result = self.load(
             "41,01/12/2025,Food,10,December\n"
