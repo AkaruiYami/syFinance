@@ -1,6 +1,7 @@
 import sqlite3
 import unittest
 from datetime import date
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -8,9 +9,12 @@ from unittest.mock import patch
 import pyarrow as pa
 from streamlit.testing.v1 import AppTest
 
+from components import budget_view
 from models.base import BaseModel
+from models.income import Income
 from models.wishlist import Wishlist
 from utils import config
+from utils.budget import available_periods, period_for, save_settings, summarize
 
 
 class StreamlitWorkflowTests(unittest.TestCase):
@@ -44,9 +48,65 @@ class StreamlitWorkflowTests(unittest.TestCase):
         self.app.number_input[0].set_value(123)
         self.app.text_area[0].input("Fictional income")
         self.click("Add Income")
+        self.assertIn(
+            {"period": future.strftime("%Y-%m"), "amount": 123.0}, self.chart_rows()
+        )
+
+    def chart_rows(self):
         chart = self.app.get("arrow_vega_lite_chart")[0].proto
-        dataset = pa.ipc.open_stream(chart.datasets[0].data.data).read_all().to_pylist()
-        self.assertIn({"month": future.strftime("%Y-%m"), "amount": 123.0}, dataset)
+        return pa.ipc.open_stream(chart.datasets[0].data.data).read_all().to_pylist()
+
+    def test_income_chart_uses_selected_payday_cycle_across_years(self):
+        today = date(2026, 12, 29)
+        user_id = self.app.session_state.user_id
+        save_settings(user_id, 26, 10, today=today)
+        for day, amount in (
+            (date(2026, 12, 25), 40),
+            (date(2026, 12, 27), 10),
+            (date(2026, 12, 28), 20),
+            (date(2027, 1, 2), 30),
+        ):
+            Income.new(date=day, amount=amount, description="Fictional", user=user_id).save()
+        self.enterContext(
+            patch.object(
+                budget_view, "available_periods", partial(available_periods, today=today)
+            )
+        )
+        self.app.switch_page("pages/p_income.py").run()
+        self.app.selectbox[0].select("Payday cycle").run()
+        expected = {
+            "Daily": [10, 20, 30],
+            "Weekly": [10, 50],
+            "Monthly": [30, 30],
+            "Yearly": [30, 30],
+        }
+        for grouping, amounts in expected.items():
+            with self.subTest(grouping=grouping):
+                next(
+                    w for w in self.app.selectbox if w.label == "View income by"
+                ).select(grouping).run()
+                self.assertFalse(self.app.exception, list(self.app.exception))
+                self.assertEqual([r["amount"] for r in self.chart_rows()], amounts)
+                self.assertEqual(self.app.metric[0].value, config.fmt(60))
+
+        records = [
+            row.to_dict() for row in Income.objects().filter(user_id=user_id).all()
+        ]
+        period = period_for(today, "Payday cycle", budget_view.load_policies(user_id))
+        self.assertEqual(summarize(records, [], period, today)["income"], 30)
+
+        self.app.selectbox[0].select("All dates").run()
+        next(w for w in self.app.date_input if w.label == "Date range").set_value(
+            (date(2026, 12, 28), date(2027, 1, 2))
+        ).run()
+        self.assertEqual([r["amount"] for r in self.chart_rows()], [20, 30])
+
+        next(w for w in self.app.text_input if w.label == "Search descriptions").input(
+            "No matching income"
+        ).run()
+        self.assertFalse(self.app.exception, list(self.app.exception))
+        self.assertFalse(self.app.get("arrow_vega_lite_chart"))
+        self.assertEqual(self.app.metric[0].value, config.fmt(0))
 
     def test_wishlist_edits_the_selected_duplicate_title(self):
         self.app.switch_page("pages/p_target.py").run()
