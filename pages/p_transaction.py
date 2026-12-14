@@ -14,7 +14,11 @@ from utils.data_io import export_model_csv
 
 require_login()
 
-MAX_ITEM_PER_PAGE = 10
+MAX_CHART_PERIODS = 60
+CATEGORY_COLORS = (
+    "#4C78A8", "#F58518", "#E45756", "#72B7B2", "#54A24B",
+    "#B279A2", "#FF9DA6", "#9D755D", "#BAB0AC", "#EECA3B",
+)
 
 st.set_page_config(page_title=config.APP_NAME, layout="wide")
 
@@ -174,7 +178,7 @@ def summary_section():
 
         if show_subcats:
             df_filtered = df_filtered.copy()
-            df_filtered["subcategory"] = df_filtered["subcategory"].fillna(
+            df_filtered["subcategory"] = df_filtered["subcategory"].replace("", None).fillna(
                 "(Uncategorized)"
             )
             label_col = "cat_sub_label"
@@ -225,14 +229,72 @@ def summary_section():
         elif period == "Yearly":
             full_periods = pd.period_range(start, end, freq="Y").astype(str)
 
-        pivot = pivot.reindex(full_periods, fill_value=0)  # pyright: ignore
+        # Assign colors using the full account history, not the visible series.
+        if show_subcats:
+            available_labels = sorted({
+                f"{row.category} > {row.subcategory or '(Uncategorized)'}"
+                for row in records
+            })
+        else:
+            available_labels = sorted({row.category for row in records})
+        color_by_label = {
+            label: CATEGORY_COLORS[index % len(CATEGORY_COLORS)]
+            for index, label in enumerate(available_labels)
+        }
+        chart_colors = [color_by_label[label] for label in pivot.columns]
 
-        line_tab, bar_tab = st.tabs(["Line", "Bar"])
+        chart_periods = full_periods
         st.write(f"### {period} Spending")
+        if len(full_periods) > MAX_CHART_PERIODS:
+            if not st.checkbox("Show all chart periods", key="txn_show_all_periods"):
+                chart_periods = full_periods[-MAX_CHART_PERIODS:]
+                st.caption(
+                    f"Showing the latest {MAX_CHART_PERIODS} of {len(full_periods)} "
+                    "periods. The summary table still covers all selected dates."
+                )
+        chart_data = (
+            pivot.reindex(chart_periods, fill_value=0)
+            .rename_axis("period")
+            .reset_index()
+            .melt(id_vars="period", var_name="series", value_name="amount")
+        )
+        # Display the friendly labels, but never sort or connect points by label.
+        chart_data["period_index"] = chart_data["period"].map(
+            {label: index for index, label in enumerate(chart_periods)}
+        )
+        encoding = {
+            "x": {
+                "field": "period", "type": "ordinal", "sort": list(chart_periods),
+                "title": "Period", "axis": {"labelAngle": -45},
+            },
+            "y": {"field": "amount", "type": "quantitative", "title": "Amount"},
+            "color": {
+                "field": "series", "type": "nominal", "title": None,
+                "scale": {"domain": list(pivot.columns), "range": chart_colors},
+            },
+            "tooltip": [
+                {"field": "period", "type": "nominal", "title": "Period"},
+                {"field": "series", "type": "nominal", "title": "Category"},
+                {"field": "amount", "type": "quantitative", "title": "Amount", "format": ",.2f"},
+            ],
+        }
+        line_tab, bar_tab = st.tabs(["Line", "Bar"])
         with line_tab:
-            st.line_chart(pivot)
+            st.vega_lite_chart(
+                chart_data,
+                {
+                    "mark": {"type": "line", "point": True},
+                    "encoding": {
+                        **encoding,
+                        "order": {"field": "period_index", "type": "quantitative", "sort": "ascending"},
+                    },
+                },
+                width="stretch",
+            )
         with bar_tab:
-            st.bar_chart(pivot)
+            st.vega_lite_chart(
+                chart_data, {"mark": "bar", "encoding": encoding}, width="stretch"
+            )
         table_mode = st.selectbox(
             "Table Display Mode:", ["Show Aggregate", "Show Individually"]
         )
