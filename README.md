@@ -18,6 +18,8 @@ Good for looking over monthly budget.
 
 ## Quick Start
 
+Use Python 3.13, as specified in `.python-version`.
+
 Option 1: Using `pip`
 
 ```bash
@@ -32,15 +34,16 @@ Option 2: Using `uv` (recommended)
 ```bash
 git clone https://github.com/AkaruiYami/syFinance.git
 cd syFinance
-uv sync
-uv run streamlit run main.py
+uv sync --locked
+uv run --locked streamlit run main.py
 ```
 
 On first launch, you'll be prompted to create your admin account.
 No database setup or environment file is required — the app bootstraps everything automatically.
 
 > [!Note]
-> If you are using linux just run `./run.sh` script to run the app.
+> With uv installed, use `./run.sh` on Linux or `.\run.bat` on Windows.
+> These launchers start the app. Configure optional encrypted sync in **Data Sync**.
 
 ## Optional: CLI Tools
 

@@ -56,11 +56,11 @@ if incomes:
 
     monthly_income = df.groupby("month")["amount"].sum().to_frame()
 
-    # 🔹 Ensure current month exists
+    # Include the present and all recorded months, even future entries.
     current_month = pd.Period(pd.Timestamp.today(), freq="M")
 
     all_months = pd.period_range(
-        start=monthly_income.index.min(), end=current_month, freq="M"
+        start=monthly_income.index.min(), end=max(current_month, monthly_income.index.max()), freq="M"
     )
 
     monthly_income = (

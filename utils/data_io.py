@@ -1,5 +1,6 @@
 import csv
 import io
+import math
 import sqlite3
 import zipfile
 from datetime import datetime
@@ -198,8 +199,8 @@ def reset_user_data(user_id, model_cls=None):
 def preview_csv_subcategories(content):
     """Return missing (category, subcategory) pairs without changing any data."""
     if isinstance(content, bytes):
-        content = content.decode("utf-8")
-    reader = csv.DictReader(io.StringIO(content))
+        content = content.decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(content.removeprefix("\ufeff")))
     missing = set()
     for raw_row in reader:
         row = {(key or "").strip().lower(): (value or "").strip()
@@ -228,12 +229,12 @@ def import_csv(model_cls, file, user_id=None, *, approved_subcategories=()):
     try:
         content = file.read()
         if isinstance(content, bytes):
-            content = content.decode("utf-8")
+            content = content.decode("utf-8-sig")
     except Exception as e:
         result["errors"].append(f"Failed to read file: {e}")
         return result
 
-    reader = csv.DictReader(io.StringIO(content))
+    reader = csv.DictReader(io.StringIO(content.removeprefix("\ufeff")))
 
     # Validate required columns
     required = REQUIRED_COLUMNS.get(model_cls, [])
@@ -271,7 +272,10 @@ def import_csv(model_cls, file, user_id=None, *, approved_subcategories=()):
                     if isinstance(field, DateField):
                         kwargs[field_name] = _parse_date(value)
                     elif isinstance(field, FloatField):
-                        kwargs[field_name] = float(value)
+                        number = float(value)
+                        if not math.isfinite(number):
+                            raise ValueError(f"Field '{field_name}' must be finite")
+                        kwargs[field_name] = number
                     else:
                         kwargs[field_name] = value
 
@@ -317,8 +321,8 @@ def restore_budget_policies(file):
     result = {"imported": 0, "updated": 0, "skipped": 0, "errors": []}
     content = file.read()
     if isinstance(content, bytes):
-        content = content.decode("utf-8")
-    reader = csv.DictReader(io.StringIO(content))
+        content = content.decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(content.removeprefix("\ufeff")))
     groups = defaultdict(list)
     for index, raw_row in enumerate(reader, 1):
         row = {(key or "").strip().lower(): value for key, value in raw_row.items()}
