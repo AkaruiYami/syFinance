@@ -252,12 +252,49 @@ def summary_section():
                     f"Showing the latest {MAX_CHART_PERIODS} of {len(full_periods)} "
                     "periods. The summary table still covers all selected dates."
                 )
-        chart_data = pivot.reindex(chart_periods, fill_value=0)
+        chart_data = (
+            pivot.reindex(chart_periods, fill_value=0)
+            .rename_axis("period")
+            .reset_index()
+            .melt(id_vars="period", var_name="series", value_name="amount")
+        )
+        # Display the friendly labels, but never sort or connect points by label.
+        chart_data["period_index"] = chart_data["period"].map(
+            {label: index for index, label in enumerate(chart_periods)}
+        )
+        encoding = {
+            "x": {
+                "field": "period", "type": "ordinal", "sort": list(chart_periods),
+                "title": "Period", "axis": {"labelAngle": -45},
+            },
+            "y": {"field": "amount", "type": "quantitative", "title": "Amount"},
+            "color": {
+                "field": "series", "type": "nominal", "title": None,
+                "scale": {"domain": list(pivot.columns), "range": chart_colors},
+            },
+            "tooltip": [
+                {"field": "period", "type": "nominal", "title": "Period"},
+                {"field": "series", "type": "nominal", "title": "Category"},
+                {"field": "amount", "type": "quantitative", "title": "Amount", "format": ",.2f"},
+            ],
+        }
         line_tab, bar_tab = st.tabs(["Line", "Bar"])
         with line_tab:
-            st.line_chart(chart_data, color=chart_colors)
+            st.vega_lite_chart(
+                chart_data,
+                {
+                    "mark": {"type": "line", "point": True},
+                    "encoding": {
+                        **encoding,
+                        "order": {"field": "period_index", "type": "quantitative", "sort": "ascending"},
+                    },
+                },
+                width="stretch",
+            )
         with bar_tab:
-            st.bar_chart(chart_data, color=chart_colors)
+            st.vega_lite_chart(
+                chart_data, {"mark": "bar", "encoding": encoding}, width="stretch"
+            )
         table_mode = st.selectbox(
             "Table Display Mode:", ["Show Aggregate", "Show Individually"]
         )

@@ -12,6 +12,7 @@ from streamlit.testing.v1 import AppTest
 from models.base import BaseModel
 from models.transaction import Transactions
 from utils import config
+from utils.budget import load_policies, period_for, save_settings
 
 
 class TransactionChartTests(unittest.TestCase):
@@ -49,19 +50,42 @@ class TransactionChartTests(unittest.TestCase):
         self.app.checkbox(key="cat_Food").uncheck().run()
         self.assertFalse(self.app.exception)
         for chart in self.charts():
-            spec = json.loads(chart.spec)
-            for section in spec.get("layer", [spec]):
-                self.assertEqual(section["encoding"]["color"]["value"], transport)
+            scale = json.loads(chart.spec)["encoding"]["color"]["scale"]
+            self.assertEqual(scale, {"domain": ["Transport"], "range": [transport]})
         self.app.checkbox(key="txn_subcat_toggle").check().run()
         self.assertFalse(self.app.exception)
 
     def test_default_chart_caps_daily_periods_but_table_does_not(self):
         chart = self.charts()[1]
-        data = pa.ipc.open_stream(chart.datasets[0].data.data).read_all()
+        data = pa.ipc.open_stream(chart.data.data).read_all()
         self.assertEqual(data.num_rows, 120)  # 60 periods x 2 categories
         self.assertEqual(len(self.app.dataframe[-1].value), 2)
         self.app.checkbox(key="txn_show_all_periods").check().run()
         self.assertFalse(self.app.exception)
         chart = self.charts()[1]
-        data = pa.ipc.open_stream(chart.datasets[0].data.data).read_all()
+        data = pa.ipc.open_stream(chart.data.data).read_all()
         self.assertEqual(data.num_rows, 160)
+
+    def test_payday_cycles_use_chronological_axis_and_line_path(self):
+        user_id = self.app.session_state.user_id
+        save_settings(user_id, 27, 20)
+        days = (date(2025, 12, 27), date(2026, 1, 27), date(2026, 2, 27))
+        for day in days:
+            Transactions.new(
+                category="Food", date=day, amount=15, description="Fictional",
+                user=user_id,
+            ).save()
+        self.app.run()
+        self.app.date_input(key="transaction_history_dates").set_value((days[0], days[-1])).run()
+        next(w for w in self.app.selectbox if w.label == "View spending by:").select(
+            "Payday cycle"
+        ).run()
+        self.assertFalse(self.app.exception, list(self.app.exception))
+        policies = load_policies(user_id)
+        labels = [period_for(day, "Payday cycle", policies).label for day in days]
+        line, bar = (json.loads(chart.spec) for chart in self.charts())
+        for spec in (line, bar):
+            encoding = spec["encoding"]
+            self.assertEqual(encoding["x"]["sort"], labels)
+        self.assertEqual(line["encoding"]["order"]["field"], "period_index")
+        self.assertEqual(line["encoding"]["order"]["sort"], "ascending")
