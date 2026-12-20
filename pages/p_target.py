@@ -1,5 +1,4 @@
 from datetime import date
-import pandas as pd
 import streamlit as st
 
 from models.wishlist import Wishlist
@@ -23,7 +22,7 @@ with st.form("add_wishlist", clear_on_submit=True):
     description = st.text_area("Description")
     submitted = st.form_submit_button("Add Item")
 
-if submitted and not item_name:
+if submitted and not item_name.strip():
     st.warning("Item name cannot be empty.")
 elif submitted and amount <= 0:
     st.warning("Amount must be greater than zero.")
@@ -33,7 +32,7 @@ elif submitted:
     date_submitted = date.today()
     new_data = {
         "dateCreated": str(date_submitted),
-        "name": str(item_name),
+        "name": item_name.strip(),
         "amount": float(amount),
         "source": str(source),
         "description": str(description),
@@ -48,6 +47,7 @@ st.subheader("Wishlist")
 
 
 def truncate_text(text, length=50):
+    text = text or ""
     if len(text) > length:
         return text[:length] + "..."
     return text
@@ -55,104 +55,110 @@ def truncate_text(text, length=50):
 
 @st.fragment
 def wishlist_listing_section():
+    user_id = int(st.session_state.user_id)
     wishlist = (
         Wishlist.objects()
-        .filter(user_id=int(st.session_state.user_id))
-        .all(order="desc")
+        .filter(user_id=user_id)
+        .all(order_by="id", order="desc")
     )
-    wishlist = [wish.to_dict() for wish in wishlist]
+    if not wishlist:
+        st.session_state.wishlist_page = 1
+        st.info("No items in your wishlist yet.")
+        return
 
-    if wishlist:
-        df = pd.DataFrame(wishlist)
-        df_display = df.drop("id", axis=1)
+    items_by_id = {wish.id: wish for wish in wishlist}
 
-        page_size = 5
-        total_items = len(df_display)
-        total_pages = (total_items - 1) // page_size + 1
+    page_size = 5
+    total_items = len(wishlist)
+    total_pages = (total_items - 1) // page_size + 1
 
-        if "wishlist_page" not in st.session_state:
-            st.session_state.wishlist_page = 1
+    st.session_state.wishlist_page = min(
+        max(1, st.session_state.get("wishlist_page", 1)), total_pages
+    )
 
-        col1, col2, col3 = st.columns([2, 1, 2])
-        with col1:
-            if st.button("Previous") and st.session_state.wishlist_page > 1:
-                st.session_state.wishlist_page -= 1
-        with col3:
-            if st.button("Next") and st.session_state.wishlist_page < total_pages:
-                st.session_state.wishlist_page += 1
-        with col2:
-            st.html(
-                f"<p style='text-align: center;'>{st.session_state.wishlist_page} of {total_pages}</p>"
-            )
+    col1, col2, col3 = st.columns([2, 1, 2])
+    with col1:
+        if st.button("Previous") and st.session_state.wishlist_page > 1:
+            st.session_state.wishlist_page -= 1
+    with col3:
+        if st.button("Next") and st.session_state.wishlist_page < total_pages:
+            st.session_state.wishlist_page += 1
+    with col2:
+        st.html(
+            f"<p style='text-align: center;'>{st.session_state.wishlist_page} of {total_pages}</p>"
+        )
 
-        start_idx = (st.session_state.wishlist_page - 1) * page_size
-        end_idx = start_idx + page_size
-        page_df = df_display.iloc[start_idx:end_idx]
+    start_idx = (st.session_state.wishlist_page - 1) * page_size
+    end_idx = start_idx + page_size
+    st.write("### Wishlist Items")
+    for item in wishlist[start_idx:end_idx]:
+        row = item.to_dict()
+        with st.container(border=True):
+            st.markdown(f"**Name:** {row['name']}")
+            st.markdown(f"**Date Created:** {row['dateCreated']}")
+            st.markdown(f"**Amount:** {config.fmt(row['amount'])}")
 
-        st.write("### Wishlist Items")
-        for idx, row in page_df.iterrows():
-            with st.container(border=True):
-                # Container with border, padding, margin, and rounded corners using HTML + CSS
-                st.markdown(f"**Name:** {row['name']}")
-                st.markdown(f"**Date Created:** {row['dateCreated']}")
-                st.markdown(f"**Amount:** {config.fmt(row['amount'])}")
+            truncated_source = truncate_text(row["source"])
+            with st.expander("Source (click to expand)"):
+                st.write(row["source"])
+            st.write(f"Preview: {truncated_source}")
 
-                truncated_source = truncate_text(row["source"])
-                with st.expander("Source (click to expand)"):
-                    st.write(row["source"])
-                st.write(f"Preview: {truncated_source}")
+            truncated_description = truncate_text(row["description"])
+            with st.expander("Description (click to expand)"):
+                st.write(row["description"])
+            st.write(f"Preview: {truncated_description}")
 
-                truncated_description = truncate_text(row["description"])
-                with st.expander("Description (click to expand)"):
-                    st.write(row["description"])
-                st.write(f"Preview: {truncated_description}")
+            st.markdown(f"**Status:** {row['status']}")
 
-                st.markdown(f"**Status:** {row['status']}")
-                st.markdown("</div>", unsafe_allow_html=True)
+    st.markdown("---")
+    # -----------------------------
+    # Update Item Status
+    # -----------------------------
+    st.markdown("### Update Item Status")
+    selected_id = st.selectbox(
+        "Select Item",
+        list(items_by_id),
+        format_func=lambda item_id: f"{items_by_id[item_id].name} (#{item_id})",
+    )
+    _status = [
+        Wishlist.Status.NOT_COMPLETE,
+        Wishlist.Status.COMPLETED,
+        Wishlist.Status.CANCELED,
+        Wishlist.Status.ON_HOLD,
+    ]
+    new_status = st.selectbox("New Status", _status)
 
-        st.markdown("---")
-        # -----------------------------
-        # Update Item Status
-        # -----------------------------
-        st.markdown("### Update Item Status")
-        selected_item = st.selectbox("Select Item", df["name"].tolist())
-        _status = [
-            Wishlist.Status.NOT_COMPLETE,
-            Wishlist.Status.COMPLETED,
-            Wishlist.Status.CANCELED,
-            Wishlist.Status.ON_HOLD,
-        ]
-        new_status = st.selectbox("New Status", _status)
+    if st.button("Update Status"):
+        item = Wishlist.objects().filter(id=selected_id, user_id=user_id).first()
+        if item:
+            item.status = new_status
+            item.save()
+            st.toast(f"Status of '{item.name}' updated to {new_status}.")
+            st.rerun()
+        else:
+            st.warning("This item is no longer available.")
 
-        if st.button("Update Status"):
-            item = Wishlist.objects().filter(name=selected_item).first()
-            if item:
-                item.status = new_status
-                item.save()
-                st.success(f"Status of '{selected_item}' updated to {new_status}.")
-                st.rerun(scope="fragment")
-            else:
-                st.info("No item in wishlist yet.")
-
-        if st.button("Delete"):
-            item = Wishlist.objects().filter(name=selected_item).first()
-            if item:
-                delete_user_dialog(item)
+    if st.button("Delete"):
+        delete_item_dialog(user_id, selected_id, items_by_id[selected_id].name)
 
 
 @st.dialog("Confirm delete")
-def delete_user_dialog(item: Wishlist):
-    st.warning(f"Are you sure you want to delete **{item.name}**?")
+def delete_item_dialog(user_id, item_id, name):
+    st.warning(f"Are you sure you want to delete **{name}**?")
 
     col1, col2 = st.columns(2)
     with col1:
         if st.button("Cancel"):
             st.rerun()
     with col2:
-        if st.button("Delete", type="primary"):
-            item.delete()
-            item.save()
-            st.success("Deleted.")
+        if st.button("Delete", type="primary", key="confirm_wishlist_delete"):
+            item = Wishlist.objects().filter(id=item_id, user_id=user_id).first()
+            if item:
+                item.delete()
+                item.save()
+                st.toast("Deleted.")
+            else:
+                st.toast("This item is no longer available.")
             st.rerun()
 
 
