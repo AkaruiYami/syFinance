@@ -47,49 +47,29 @@ incomes = (
 )
 
 if incomes:
-    # Convert to DataFrame
-    df = pd.DataFrame([inc.to_dict() for inc in incomes])
-    df["date"] = pd.to_datetime(df["date"])
-
-    # --- Monthly Summary ---
-    df["month"] = df["date"].dt.to_period("M")
-
-    monthly_income = df.groupby("month")["amount"].sum().to_frame()
-
-    # Include the present and all recorded months, even future entries.
-    current_month = pd.Period(pd.Timestamp.today(), freq="M")
-
-    all_months = pd.period_range(
-        start=monthly_income.index.min(), end=max(current_month, monthly_income.index.max()), freq="M"
+    user_id = int(st.session_state.user_id)
+    filtered_records = history_filter(
+        [inc.to_dict() for inc in incomes], user_id, "income_history"
     )
 
-    monthly_income = (
-        monthly_income.reindex(all_months, fill_value=0)
-        .reset_index()
-        .rename(columns={"index": "month"})
-    )
-
-    monthly_income["month"] = monthly_income["month"].astype(str)
-
-    df.set_index("id", inplace=True)
-
-    # --- Chart ---
-    st.subheader("Monthly Income Trend")
-    st.line_chart(
-        data=monthly_income,
-        x="month",
-        y="amount",
-        width="stretch",
-    )
+    st.subheader("Income Trend")
+    frequencies = {"Daily": "D", "Weekly": "W-SUN", "Monthly": "M", "Yearly": "Y"}
+    grouping = st.selectbox("View income by", list(frequencies), index=2)
+    st.caption("Uses the selected records below, including scheduled income.")
+    if filtered_records:
+        chart_data = pd.DataFrame(filtered_records, columns=["date", "amount"])
+        chart_data["period"] = (
+            pd.to_datetime(chart_data.pop("date"))
+            .dt.to_period(frequencies[grouping])
+            .astype(str)
+        )
+        trend = chart_data.groupby("period", as_index=False)["amount"].sum()
+        st.bar_chart(trend, x="period", y="amount", width="stretch")
+    else:
+        st.info("No income matches the selected filters.")
 
     st.divider()
-    st.subheader("All Income Records")
-
-    filtered_records = history_filter(
-        [inc.to_dict() for inc in incomes],
-        int(st.session_state.user_id),
-        "income_history",
-    )
+    st.subheader("Selected Income Records")
     df_display = pd.DataFrame(
         filtered_records, columns=["id", "date", "amount", "description"]
     )
@@ -98,7 +78,6 @@ if incomes:
     # Format for display
     df_display["amount"] = df_display["amount"].apply(config.fmt)
     df_display["date"] = df_display["date"].dt.date
-    # paginated_table(df_display, to_display=["date", "amount", "description"])
     st.dataframe(df_display[["date", "amount", "description"]])
 
     st.divider()
