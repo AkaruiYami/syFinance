@@ -40,6 +40,7 @@ budget_settings_page = st.Page(
     "./pages/p_budget_settings.py", title="Budget Settings", icon=":material/settings:"
 )
 sync_settings_page = st.Page("./pages/p_sync_settings.py", title="Data Sync", icon=":material/cloud_sync:")
+app_updates_page = st.Page("./pages/p_app_updates.py", title="App Updates")
 admin_page = st.Page("./admin/pages/p_home.py", title="Admin")
 admin_data_page = st.Page("./admin/pages/p_data.py", title="Data Management")
 admin_categories_page = st.Page("./admin/pages/p_categories.py", title="Categories")
@@ -151,7 +152,9 @@ admin_setup()
 
 try:
     if st.session_state.logged_in and is_admin():
-        pg_dict["Admin"] = [admin_page, admin_data_page, admin_categories_page]
+        pg_dict["Admin"] = [
+            admin_page, admin_data_page, admin_categories_page, app_updates_page
+        ]
 except AttributeError:
     pass
 finally:
@@ -162,6 +165,8 @@ if st.session_state.get("logged_in"):
         if st.button("🚪 Logout"):
             st.session_state.logged_in = False
             st.session_state.pop("sync_passphrase", None)
+            st.session_state.pop("app_update_available", None)
+            st.session_state.pop("app_update_installed", None)
             st.success("Logged out successfully.")
             st.switch_page("pages/p_login.py")
 
