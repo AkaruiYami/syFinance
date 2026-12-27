@@ -137,3 +137,50 @@ class StreamlitWorkflowTests(unittest.TestCase):
         self.app.run()
         self.assertFalse(self.app.exception, list(self.app.exception))
         self.assertEqual(self.app.session_state.wishlist_page, 1)
+
+    def test_wishlist_priority_is_saved_per_item_with_duplicate_names(self):
+        self.app.switch_page("pages/p_target.py").run()
+        self.assertEqual(self.app.radio[0].value, "Medium")
+        self.app.text_input[0].input("Desk")
+        self.app.number_input[0].set_value(20)
+        self.app.text_area[0].input("Example")
+        self.app.radio[0].set_value("High")
+        self.click("Add Item")
+        first = Wishlist.objects().first()
+        self.assertEqual(first.priority, "High")
+        self.assertEqual(
+            self.app.radio(key=f"wishlist_priority_{first.id}").value, "High"
+        )
+
+        second = Wishlist.new(
+            name="Desk",
+            amount=10,
+            user=self.app.session_state.user_id,
+            status=Wishlist.Status.ON_HOLD,
+        )
+        second.save()
+        self.app.run()
+        priority = self.app.radio(key=f"wishlist_priority_{second.id}")
+        self.assertEqual(priority.value, "Medium")
+        priority.set_value("Low").run()
+        self.assertFalse(self.app.exception, list(self.app.exception))
+        self.assertEqual(
+            self.app.radio(key=f"wishlist_priority_{second.id}").value, "Low"
+        )
+        updated = Wishlist.objects().filter(id=second.id).first()
+        self.assertEqual(updated.priority, "Low")
+        self.assertEqual(updated.status, Wishlist.Status.ON_HOLD)
+        self.assertEqual(Wishlist.objects().filter(id=first.id).first().priority, "High")
+
+    def test_advisor_shows_wishlist_priority_alongside_the_estimate(self):
+        from datetime import timedelta
+
+        user_id = self.app.session_state.user_id
+        last_month = date.today().replace(day=1) - timedelta(days=1)
+        Income.new(date=last_month, amount=100, user=user_id).save()
+        Wishlist.new(name="Desk", amount=150, priority="High", user=user_id).save()
+        self.app.switch_page("pages/p_advisor.py").run()
+        self.assertFalse(self.app.exception, list(self.app.exception))
+        goals = self.app.dataframe[-1].value
+        self.assertEqual(goals["Priority"].tolist(), ["High"])
+        self.assertEqual(goals["Estimated months"].tolist(), ["2"])

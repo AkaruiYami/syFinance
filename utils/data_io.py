@@ -262,6 +262,11 @@ def import_csv(model_cls, file, user_id=None, *, approved_subcategories=()):
                 csv_col = col_index.get(field_name.lower())
                 if csv_col:
                     value = (row.get(csv_col) or "").strip()
+                    if model_cls is Wishlist and field_name == "priority":
+                        # A blank cell keeps an existing priority or uses the model default.
+                        if value:
+                            kwargs[field_name] = Wishlist.Priority.parse(value)
+                        continue
                     if not value:
                         if field_name in required:
                             raise ValueError(f"Required field '{field_name}' is empty")
