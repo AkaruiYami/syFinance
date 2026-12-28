@@ -5,10 +5,78 @@ from datetime import date, timedelta
 import streamlit as st
 
 from utils import config
-from utils.budget import available_periods, load_policies, summarize
+from utils.budget import (
+    Period,
+    as_date,
+    available_periods,
+    load_policies,
+    period_for,
+    records_in,
+    summarize,
+)
 
 
-def select_period(user_id, records, key, include_all=False):
+def select_payday_range(user_id, records, key, policies):
+    current = period_for(date.today(), "Payday cycle", policies)
+    record_years = [
+        period_for(as_date(record["date"]), "Payday cycle", policies).start.year
+        for record in records
+    ]
+    years = list(
+        range(
+            min([current.start.year] + record_years),
+            max([current.start.year] + record_years) + 1,
+        )
+    )
+
+    # Include every cycle starting in the available years, even if no income
+    # was recorded in it. A December cycle can extend into January.
+    cycle = period_for(date(years[0], 1, 1), "Payday cycle", policies)
+    periods = []
+    while cycle.start.year <= years[-1]:
+        if cycle.start.year >= years[0]:
+            periods.append(cycle)
+        cycle = period_for(cycle.end, "Payday cycle", policies)
+
+    scope = st.selectbox(
+        "Cycle filter",
+        ["Cycle year", "Custom cycle range"],
+        key=f"{key}_cycle_filter_{user_id}",
+    )
+    if scope == "Cycle year":
+        year = st.selectbox(
+            "Cycle year",
+            years,
+            index=years.index(current.start.year),
+            key=f"{key}_cycle_year_{user_id}",
+        )
+        selected = [p for p in periods if p.start.year == year]
+        st.caption("Cycles are grouped by the year in which they start.")
+    else:
+        year_start = next(p for p in periods if p.start.year == current.start.year)
+        start = st.selectbox(
+            "Start cycle",
+            periods,
+            index=periods.index(year_start),
+            format_func=lambda p: p.label,
+            key=f"{key}_start_cycle_{user_id}",
+        )
+        ends = periods[periods.index(start) :]
+        year_ends = [p for p in ends if p.start.year == start.start.year]
+        end = st.selectbox(
+            "End cycle",
+            ends,
+            index=ends.index(year_ends[-1]),
+            format_func=lambda p: p.label,
+            key=f"{key}_end_cycle_{user_id}_{start.start.isoformat()}",
+        )
+        selected = periods[periods.index(start) : periods.index(end) + 1]
+    span = Period(selected[0].start, selected[-1].end)
+    st.caption(span.label)
+    return span, selected
+
+
+def select_period(user_id, records, key, include_all=False, range_for_payday=False):
     policies = load_policies(user_id)
     if not policies:
         st.info("Set your payday and savings target in Budget Settings to use cycles.")
@@ -18,6 +86,9 @@ def select_period(user_id, records, key, include_all=False):
     mode = st.selectbox("Reporting view", modes, key=f"{key}_view_{user_id}")
     if mode == "All dates":
         return mode, None, policies, []
+    if range_for_payday and mode == "Payday cycle":
+        span, selected = select_payday_range(user_id, records, key, policies)
+        return mode, span, policies, selected
     periods = available_periods(records, mode, policies)
     period = st.selectbox(
         "Period",
@@ -65,12 +136,16 @@ def show_metrics(incomes, expenses, period):
 
 
 def history_filter(records, user_id, key):
-    mode, period, _, _ = select_period(user_id, records, key, include_all=True)
+    return history_filter_with_cycles(records, user_id, key)[0]
+
+
+def history_filter_with_cycles(records, user_id, key, range_for_payday=False):
+    mode, period, _, periods = select_period(
+        user_id, records, key, include_all=True, range_for_payday=range_for_payday
+    )
     filtered = records
     if period:
         # History includes scheduled records; dashboard actuals exclude future dates.
-        from utils.budget import records_in
-
         filtered = records_in(records, period)
     query = st.text_input("Search descriptions", key=f"{key}_search").strip().lower()
     if query:
@@ -84,9 +159,8 @@ def history_filter(records, user_id, key):
                 "Date range", value=(min(dates), max(dates)), key=f"{key}_dates"
             )
             if isinstance(chosen, tuple) and len(chosen) == 2:
-                from utils.budget import Period, records_in
-
                 filtered = records_in(
                     filtered, Period(chosen[0], chosen[1] + timedelta(days=1))
                 )
-    return filtered
+    cycles = periods if range_for_payday and mode == "Payday cycle" else []
+    return filtered, cycles

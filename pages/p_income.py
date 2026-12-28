@@ -1,13 +1,15 @@
 from datetime import date, datetime
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
-from components.budget_view import history_filter
+from components.budget_view import history_filter_with_cycles
 from models.income import Income
 from utils import config
 from utils.auth import require_login
 from utils.data_io import export_model_csv
+from utils.budget import records_in
 
 require_login()
 
@@ -48,15 +50,52 @@ incomes = (
 
 if incomes:
     user_id = int(st.session_state.user_id)
-    filtered_records = history_filter(
-        [inc.to_dict() for inc in incomes], user_id, "income_history"
+    filtered_records, cycles = history_filter_with_cycles(
+        [inc.to_dict() for inc in incomes],
+        user_id,
+        "income_history",
+        range_for_payday=True,
     )
 
     st.subheader("Income Trend")
     frequencies = {"Daily": "D", "Weekly": "W-SUN", "Monthly": "M", "Yearly": "Y"}
     grouping = st.selectbox("View income by", list(frequencies), index=2)
     st.caption("Uses the selected records below, including scheduled income.")
-    if filtered_records:
+    if filtered_records and cycles and grouping == "Monthly":
+        st.caption(
+            "Monthly bars represent payday cycles, including zero-income cycles."
+        )
+        trend = pd.DataFrame(
+            [
+                {
+                    "period": cycle.label,
+                    "cycle_start": cycle.start.strftime("%d %b %Y"),
+                    "amount": sum(
+                        float(r["amount"]) for r in records_in(filtered_records, cycle)
+                    ),
+                }
+                for cycle in cycles
+            ]
+        )
+        chart = (
+            alt.Chart(trend)
+            .mark_bar()
+            .encode(
+                x=alt.X(
+                    "cycle_start:N",
+                    sort=trend["cycle_start"].tolist(),
+                    title="Payday cycle start",
+                    axis=alt.Axis(labelAngle=-35),
+                ),
+                y=alt.Y("amount:Q", title="Income"),
+                tooltip=[
+                    alt.Tooltip("period:N", title="Payday cycle"),
+                    alt.Tooltip("amount:Q", format=".2f", title="Income"),
+                ],
+            )
+        )
+        st.altair_chart(chart, width="stretch")
+    elif filtered_records:
         chart_data = pd.DataFrame(filtered_records, columns=["date", "amount"])
         chart_data["period"] = (
             pd.to_datetime(chart_data.pop("date"))

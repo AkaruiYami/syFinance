@@ -1,7 +1,6 @@
 import sqlite3
 import unittest
 from datetime import date
-from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -14,7 +13,7 @@ from models.base import BaseModel
 from models.income import Income
 from models.wishlist import Wishlist
 from utils import config
-from utils.budget import available_periods, period_for, save_settings, summarize
+from utils.budget import period_for, save_settings, summarize
 
 
 class StreamlitWorkflowTests(unittest.TestCase):
@@ -37,7 +36,9 @@ class StreamlitWorkflowTests(unittest.TestCase):
         self.click("Create Account")
 
     def click(self, label):
-        next(button for button in self.app.button if button.label == label).click().run()
+        next(
+            button for button in self.app.button if button.label == label
+        ).click().run()
         self.assertFalse(self.app.exception, list(self.app.exception))
 
     def test_income_chart_includes_a_future_month(self):
@@ -56,57 +57,96 @@ class StreamlitWorkflowTests(unittest.TestCase):
         chart = self.app.get("arrow_vega_lite_chart")[0].proto
         return pa.ipc.open_stream(chart.datasets[0].data.data).read_all().to_pylist()
 
-    def test_income_chart_uses_selected_payday_cycle_across_years(self):
+    def test_income_history_payday_year_and_custom_range(self):
         today = date(2026, 12, 29)
         user_id = self.app.session_state.user_id
         save_settings(user_id, 26, 10, today=today)
         for day, amount in (
-            (date(2026, 12, 25), 40),
-            (date(2026, 12, 27), 10),
-            (date(2026, 12, 28), 20),
-            (date(2027, 1, 2), 30),
+            (date(2025, 12, 26), 99),
+            (date(2026, 1, 26), 10),
+            (date(2026, 2, 10), 20),
+            (date(2026, 11, 26), 40),
+            (date(2026, 12, 25), 50),
+            (date(2026, 12, 27), 60),
+            (date(2027, 1, 2), 70),
+            (date(2027, 1, 26), 80),
         ):
-            Income.new(date=day, amount=amount, description="Fictional", user=user_id).save()
-        self.enterContext(
-            patch.object(
-                budget_view, "available_periods", partial(available_periods, today=today)
-            )
-        )
+            Income.new(
+                date=day, amount=amount, description="Fictional", user=user_id
+            ).save()
         self.app.switch_page("pages/p_income.py").run()
         self.app.selectbox[0].select("Payday cycle").run()
-        expected = {
-            "Daily": [10, 20, 30],
-            "Weekly": [10, 50],
-            "Monthly": [30, 30],
-            "Yearly": [30, 30],
-        }
-        for grouping, amounts in expected.items():
-            with self.subTest(grouping=grouping):
-                next(
-                    w for w in self.app.selectbox if w.label == "View income by"
-                ).select(grouping).run()
-                self.assertFalse(self.app.exception, list(self.app.exception))
-                self.assertEqual([r["amount"] for r in self.chart_rows()], amounts)
-                self.assertEqual(self.app.metric[0].value, config.fmt(60))
+
+        def select(label, value):
+            next(w for w in self.app.selectbox if w.label == label).select(value).run()
+            self.assertFalse(self.app.exception, list(self.app.exception))
+
+        select("Cycle year", 2026)
+        rows = self.chart_rows()
+        self.assertEqual(len(rows), 12)
+        self.assertEqual([r["amount"] for r in rows], [30] + [0] * 9 + [90, 130])
+        self.assertEqual(self.app.metric[0].value, config.fmt(250))
+        self.assertEqual(len(self.app.dataframe[0].value), 6)
+        select("Cycle filter", "Custom cycle range")
+        policies = budget_view.load_policies(user_id)
+        start = period_for(date(2026, 12, 27), "Payday cycle", policies)
+        end = period_for(date(2027, 1, 26), "Payday cycle", policies)
+        select("Start cycle", start)
+        select("End cycle", end)
+        self.assertEqual([r["amount"] for r in self.chart_rows()], [130, 80])
+        self.assertEqual(self.app.metric[0].value, config.fmt(210))
+        for grouping, amounts in (
+            ("Daily", [60, 70, 80]),
+            ("Weekly", [60, 70, 80]),
+            ("Yearly", [60, 150]),
+        ):
+            select("View income by", grouping)
+            self.assertEqual([r["amount"] for r in self.chart_rows()], amounts)
+        select("View income by", "Monthly")
+        next(w for w in self.app.text_input if w.label == "Search descriptions").input(
+            "No matching income"
+        ).run()
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.app.get("arrow_vega_lite_chart"))
+        self.assertEqual(self.app.metric[0].value, config.fmt(0))
+        select("Reporting view", "All dates")
+        next(w for w in self.app.text_input if w.label == "Search descriptions").input(
+            ""
+        ).run()
+        next(w for w in self.app.date_input if w.label == "Date range").set_value(
+            (date(2026, 12, 27), date(2027, 1, 2))
+        ).run()
+        self.assertEqual(self.app.metric[0].value, config.fmt(130))
 
         records = [
             row.to_dict() for row in Income.objects().filter(user_id=user_id).all()
         ]
-        period = period_for(today, "Payday cycle", budget_view.load_policies(user_id))
-        self.assertEqual(summarize(records, [], period, today)["income"], 30)
+        cycle = period_for(today, "Payday cycle", policies)
+        self.assertEqual(summarize(records, [], cycle, today)["income"], 60)
 
-        self.app.selectbox[0].select("All dates").run()
-        next(w for w in self.app.date_input if w.label == "Date range").set_value(
-            (date(2026, 12, 28), date(2027, 1, 2))
+    def test_income_payday_monthly_transition_cycles_remain_distinct(self):
+        user_id = self.app.session_state.user_id
+        save_settings(user_id, 26, 10, today=date(2026, 5, 1))
+        save_settings(user_id, 30, 10, today=date(2026, 5, 27))
+        for day, amount in (
+            (date(2026, 6, 25), 10),
+            (date(2026, 6, 26), 20),
+            (date(2026, 6, 30), 30),
+        ):
+            Income.new(
+                date=day, amount=amount, description="Transition", user=user_id
+            ).save()
+        self.app.switch_page("pages/p_income.py").run()
+        self.app.selectbox[0].select("Payday cycle").run()
+        next(w for w in self.app.selectbox if w.label == "Cycle year").select(
+            2026
         ).run()
-        self.assertEqual([r["amount"] for r in self.chart_rows()], [20, 30])
-
-        next(w for w in self.app.text_input if w.label == "Search descriptions").input(
-            "No matching income"
-        ).run()
-        self.assertFalse(self.app.exception, list(self.app.exception))
-        self.assertFalse(self.app.get("arrow_vega_lite_chart"))
-        self.assertEqual(self.app.metric[0].value, config.fmt(0))
+        self.assertFalse(self.app.exception)
+        rows = self.chart_rows()
+        self.assertEqual(len(rows), 13)
+        self.assertEqual([r["amount"] for r in rows if r["amount"]], [10, 20, 30])
+        self.assertEqual(len({r["cycle_start"] for r in rows}), 13)
+        self.assertEqual(self.app.metric[0].value, config.fmt(60))
 
     def test_wishlist_edits_the_selected_duplicate_title(self):
         self.app.switch_page("pages/p_target.py").run()
@@ -119,8 +159,14 @@ class StreamlitWorkflowTests(unittest.TestCase):
         self.app.selectbox[0].select(second.id)
         self.app.selectbox[1].select(Wishlist.Status.COMPLETED)
         self.click("Update Status")
-        self.assertEqual(Wishlist.objects().filter(id=first.id).first().status, Wishlist.Status.NOT_COMPLETE)
-        self.assertEqual(Wishlist.objects().filter(id=second.id).first().status, Wishlist.Status.COMPLETED)
+        self.assertEqual(
+            Wishlist.objects().filter(id=first.id).first().status,
+            Wishlist.Status.NOT_COMPLETE,
+        )
+        self.assertEqual(
+            Wishlist.objects().filter(id=second.id).first().status,
+            Wishlist.Status.COMPLETED,
+        )
 
     def test_wishlist_returns_to_valid_page_after_the_last_row_is_removed(self):
         self.app.switch_page("pages/p_target.py").run()
