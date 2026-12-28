@@ -1,5 +1,6 @@
 
 from models.base import BaseModel
+from models.wishlist import Wishlist
 
 DEFAULT_CATEGORIES = ["Food", "Transport", "Bills", "Shopping", "Entertainment", "Other"]
 
@@ -20,6 +21,8 @@ def init_db(verbose: bool = True) -> list[str]:
         except Exception as exc:
             print(f"Failed to create table for {model_cls.__name__}: {exc}")
 
+    # CREATE TABLE IF NOT EXISTS leaves older wishlists without a priority column.
+    Wishlist.migrate_table()
     _seed_default_categories(verbose=verbose)
 
     if verbose:

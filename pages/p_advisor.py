@@ -277,6 +277,7 @@ else:
         [
             {
                 "Goal": wish.name,
+                "Priority": wish.priority,
                 "Amount": config.fmt(wish.amount),
                 f"Estimated {unit}s": str(ceil(wish.amount / savings))
                 if savings > 0

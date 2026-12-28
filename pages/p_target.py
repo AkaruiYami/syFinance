@@ -20,6 +20,12 @@ with st.form("add_wishlist", clear_on_submit=True):
     amount = st.number_input(f"Amount ({config.CURRENCY})", min_value=0.0, step=0.10)
     source = st.text_input("Source")
     description = st.text_area("Description")
+    priority = st.radio(
+        "Priority",
+        Wishlist.Priority.CHOICES,
+        index=Wishlist.Priority.CHOICES.index(Wishlist.Priority.MEDIUM),
+        horizontal=True,
+    )
     submitted = st.form_submit_button("Add Item")
 
 if submitted and not item_name.strip():
@@ -37,6 +43,7 @@ elif submitted:
         "source": str(source),
         "description": str(description),
         "status": "NOT COMPLETE",
+        "priority": priority,
         "user": int(st.session_state.user_id),
     }
     new_wishlist = Wishlist.new(**new_data)
@@ -51,6 +58,16 @@ def truncate_text(text, length=50):
     if len(text) > length:
         return text[:length] + "..."
     return text
+
+
+def update_priority(item_id, widget_key):
+    user_id = int(st.session_state.user_id)
+    item = Wishlist.objects().filter(id=item_id, user_id=user_id).first()
+    if item is None:
+        st.warning("This item is no longer available.")
+        return
+    item.priority = st.session_state[widget_key]
+    item.save()
 
 
 @st.fragment
@@ -109,6 +126,17 @@ def wishlist_listing_section():
             st.write(f"Preview: {truncated_description}")
 
             st.markdown(f"**Status:** {row['status']}")
+            priority_key = f"wishlist_priority_{item.id}"
+            st.radio(
+                "Priority",
+                Wishlist.Priority.CHOICES,
+                index=Wishlist.Priority.CHOICES.index(item.priority),
+                key=priority_key,
+                horizontal=True,
+                help="Changes are saved immediately.",
+                on_change=update_priority,
+                args=(item.id, priority_key),
+            )
 
     st.markdown("---")
     # -----------------------------

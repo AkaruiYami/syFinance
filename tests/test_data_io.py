@@ -13,12 +13,15 @@ from models.income import Income
 from models.transaction import Transactions
 from models.user import User
 from models.wishlist import Wishlist
+from utils import sync
 from utils.data_io import (
     export_all_users_data_zip,
+    export_model_csv,
     import_csv,
     preview_csv_subcategories,
     reset_user_data,
 )
+from utils.db import init_db
 
 
 class DataImportTests(unittest.TestCase):
@@ -45,6 +48,52 @@ class DataImportTests(unittest.TestCase):
             Transactions,
             io.StringIO("id,date,category,amount,description\n" + rows),
             user_id,
+        )
+
+    def test_existing_wishlist_gains_priority_on_startup(self):
+        Wishlist.new(name="Desk", amount=20, user=1).save()
+        self.conn.execute("ALTER TABLE wishlist DROP COLUMN priority")
+        BaseModel._tables_created.clear()
+        init_db(verbose=False)
+        item = Wishlist.objects().filter(user_id=1).first()
+        self.assertEqual((item.name, item.priority), ("Desk", "Medium"))
+        item.priority = "High"
+        item.save()
+        init_db(verbose=False)
+        self.assertEqual(Wishlist.objects().first().priority, "High")
+
+    def test_wishlist_priority_csv_round_trip_and_legacy_rows(self):
+        rows = io.StringIO(
+            "id,dateCreated,name,amount,priority\n"
+            "1,2026-01-01,Desk,20,high\n"
+            "2,2026-01-02,Chair,10,\n"
+            "3,2026-01-03,Lamp,15,unknown\n"
+        )
+        result = import_csv(Wishlist, rows, 1)
+        self.assertEqual((result["imported"], result["skipped"]), (2, 1), result)
+        self.assertIn("priority", result["errors"][0].lower())
+        backup = export_model_csv(Wishlist, 1)
+        reset_user_data(1, Wishlist)
+        self.assertEqual(import_csv(Wishlist, io.BytesIO(backup), 1)["imported"], 2)
+        legacy = io.StringIO("id,name,amount\n1,Desk,25\n3,Lamp,15\n")
+        self.assertEqual(import_csv(Wishlist, legacy, 1)["updated"], 1)
+        self.assertEqual(
+            [item.priority for item in Wishlist.objects().all()],
+            ["High", "Medium", "Medium"],
+        )
+
+    def test_wishlist_snapshot_with_and_without_priority(self):
+        row = {
+            "dateCreated": "2026-01-01",
+            "name": "Desk",
+            "amount": 20,
+            "status": Wishlist.Status.NOT_COMPLETE,
+        }
+        data = {table: [] for table in sync.TABLES}
+        data["wishlist"] = [row, dict(row, name="Lamp", priority="Low")]
+        sync.restore(1, data)
+        self.assertEqual(
+            [item.priority for item in Wishlist.objects().all()], ["Medium", "Low"]
         )
 
     def test_upsert_preserves_id_and_updates_without_duplicates(self):

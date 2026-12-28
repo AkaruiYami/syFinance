@@ -12,6 +12,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from models.base import BaseModel
+from models.wishlist import Wishlist
 from utils import config
 
 TABLES = ("income", "transactions", "wishlist", "budgetpolicy")
@@ -222,6 +223,10 @@ def restore(user_id, data):
                 for source in data[table]:
                     item = dict(source)
                     item["user_id"] = user_id
+                    if table == "wishlist":
+                        item["priority"] = Wishlist.Priority.parse(
+                            item.get("priority", Wishlist.Priority.MEDIUM)
+                        )
                     if "category_id" in item:
                         item["category_id"] = category_map[item["category_id"]]
                     if "subcategory_id" in item and item["subcategory_id"] is not None:
