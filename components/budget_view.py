@@ -100,6 +100,22 @@ def select_period(user_id, records, key, include_all=False, range_for_payday=Fal
     return mode, period, policies, periods
 
 
+def show_spending_comparison(spending, previous_spending, unit):
+    """Keep the sign before the currency so Streamlit can infer the direction."""
+    change = round(spending - previous_spending, 2)
+    delta = config.fmt(abs(change))
+    if change < 0:
+        delta = f"-{delta}"
+    st.metric(
+        f"Spending versus previous {unit}",
+        config.fmt(spending),
+        delta=delta if change else None,
+        delta_color="inverse",
+    )
+    if not change:
+        st.caption(f"No change ({delta})")
+
+
 def show_metrics(incomes, expenses, period):
     values = summarize(incomes, expenses, period)
     completed = values["completed"]
