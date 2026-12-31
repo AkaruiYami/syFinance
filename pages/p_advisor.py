@@ -5,7 +5,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from components.budget_view import select_period, show_metrics
+from components.budget_view import select_period, show_metrics, show_spending_comparison
 from models.income import Income
 from models.transaction import Transactions
 from models.wishlist import Wishlist
@@ -55,12 +55,7 @@ st.subheader("Spending comparison")
 previous = comparison_period(period, mode, policies, today)
 previous_values = summarize(incomes, expenses, previous, today)
 st.caption(f"Compared with {previous.label}; open periods use matching elapsed days.")
-st.metric(
-    f"Spending versus previous {unit}",
-    config.fmt(values["spending"]),
-    delta=config.fmt(values["spending"] - previous_values["spending"]),
-    delta_color="inverse",
-)
+show_spending_comparison(values["spending"], previous_values["spending"], unit)
 if not values["completed"]:
     st.metric(
         "Estimated full-period spending", config.fmt(values["projected_spending"])
